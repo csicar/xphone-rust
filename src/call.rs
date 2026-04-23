@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 use tracing::info;
 
 use crate::callback_pool::spawn_callback;
-use crate::config::DialOptions;
+use crate::config::{DialOptions, PcmRate};
 use crate::dialog::Dialog;
 use crate::dtmf::{self, DTMF_PAYLOAD_TYPE};
 use crate::error::{Error, Result};
@@ -219,6 +219,8 @@ struct CallInner {
     codec: Codec,
 
     media_active: bool,
+    /// PCM sample rate in Hz (8000 or 16000).
+    pcm_rate: PcmRate,
     /// DTMF transport mode for this call.
     dtmf_mode: crate::config::DtmfMode,
     /// Whether SRTP is enabled for this call.
@@ -270,6 +272,11 @@ pub struct Call {
 impl Call {
     /// Creates a new inbound call in the `Ringing` state.
     pub fn new_inbound(dlg: Arc<dyn Dialog>) -> Arc<Self> {
+        Self::new_inbound_with_pcm_rate(dlg, PcmRate::Rate8000)
+    }
+
+    /// Creates a new inbound call in the `Ringing` state with the given PCM rate.
+    pub fn new_inbound_with_pcm_rate(dlg: Arc<dyn Dialog>, pcm_rate: PcmRate) -> Arc<Self> {
         Arc::new(Call {
             inner: Mutex::new(CallInner {
                 id: new_call_id(),
@@ -287,6 +294,7 @@ impl Call {
                 remote_sdp: String::new(),
                 codec: Codec::PCMU,
                 media_active: false,
+                pcm_rate,
                 dtmf_mode: crate::config::DtmfMode::Rfc4733,
                 srtp_enabled: false,
                 srtp_local_key: String::new(),
@@ -323,6 +331,11 @@ impl Call {
 
     /// Creates a new outbound call in the `Dialing` state with the given dial options.
     pub fn new_outbound(dlg: Arc<dyn Dialog>, opts: DialOptions) -> Arc<Self> {
+        Self::new_outbound_with_pcm_rate(dlg, opts, PcmRate::Rate8000)
+    }
+
+    /// Creates a new outbound call in the `Dialing` state with the given dial options and PCM rate.
+    pub fn new_outbound_with_pcm_rate(dlg: Arc<dyn Dialog>, opts: DialOptions, pcm_rate: PcmRate) -> Arc<Self> {
         Arc::new(Call {
             inner: Mutex::new(CallInner {
                 id: new_call_id(),
@@ -340,6 +353,7 @@ impl Call {
                 remote_sdp: String::new(),
                 codec: Codec::PCMU,
                 media_active: false,
+                pcm_rate,
                 dtmf_mode: crate::config::DtmfMode::Rfc4733,
                 srtp_enabled: false,
                 srtp_local_key: String::new(),
@@ -1823,6 +1837,7 @@ impl Call {
         };
         let config = MediaConfig {
             codec: inner.codec,
+            pcm_rate: inner.pcm_rate,
             srtp_inbound: srtp_in,
             srtp_outbound: srtp_out,
             rtcp_socket,

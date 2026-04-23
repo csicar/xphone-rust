@@ -10,6 +10,7 @@ use tracing::{debug, warn};
 
 use crate::callback_pool::spawn_callback;
 use crate::codec::{self, CodecProcessor};
+use crate::config::PcmRate;
 use crate::dtmf;
 use crate::ice::IceAgent;
 use crate::jitter::JitterBuffer;
@@ -22,7 +23,6 @@ use crate::types::*;
 /// Default media configuration values.
 const DEFAULT_MEDIA_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_JITTER_DEPTH: Duration = Duration::from_millis(50);
-const DEFAULT_PCM_RATE: i32 = 8000;
 const CHANNEL_CAPACITY: usize = 256;
 
 /// Maximum number of frames held in the paced writer buffer (30 seconds at 20ms/frame).
@@ -52,7 +52,7 @@ pub struct MediaConfig {
     /// Playout delay for the jitter buffer.
     pub jitter_depth: Duration,
     /// PCM sample rate in Hz (typically 8000).
-    pub pcm_rate: i32,
+    pub pcm_rate: PcmRate,
     /// Audio codec to use for encoding/decoding.
     pub codec: Codec,
     /// SRTP context for inbound (decrypt). None = plain RTP.
@@ -75,7 +75,7 @@ impl Default for MediaConfig {
         Self {
             media_timeout: DEFAULT_MEDIA_TIMEOUT,
             jitter_depth: DEFAULT_JITTER_DEPTH,
-            pcm_rate: DEFAULT_PCM_RATE,
+            pcm_rate: PcmRate::Rate8000,
             codec: Codec::PCMU,
             srtp_inbound: None,
             srtp_outbound: None,
@@ -360,11 +360,7 @@ pub fn start_media(
     } else {
         config.jitter_depth
     };
-    let pcm_rate = if config.pcm_rate == 0 {
-        DEFAULT_PCM_RATE
-    } else {
-        config.pcm_rate
-    };
+    let pcm_rate = config.pcm_rate;
 
     let codec_pt = config.codec.payload_type();
     let mut cp = codec::new_codec_processor(codec_pt, pcm_rate);
@@ -511,7 +507,7 @@ pub fn start_media(
         let jitter_tick = crossbeam_channel::tick(Duration::from_millis(5));
 
         // Paced outbound PCM state. Uses VecDeque for O(1) drain from front.
-        let frame_size = (pcm_rate / 50) as usize; // 160 samples for 8kHz (20ms frame)
+        let frame_size = pcm_rate.samples_per_frame() as usize; // 160 samples for 8kHz (20ms frame)
         let mut paced_residual: VecDeque<i16> = VecDeque::new();
         let mut paced_buffer: VecDeque<Vec<i16>> = VecDeque::new();
         // 20ms tick is negligible overhead on top of the 5ms jitter tick (200/sec).

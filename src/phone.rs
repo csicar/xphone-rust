@@ -5,7 +5,7 @@ use parking_lot::Mutex;
 use tracing::{debug, info, warn};
 
 use crate::call::Call;
-use crate::config::{Config, DialOptions};
+use crate::config::{Config, DialOptions, PcmRate};
 use crate::dialog::Dialog;
 use crate::dialog_info::parse_dialog_info;
 use crate::error::{Error, Result};
@@ -160,6 +160,7 @@ impl Phone {
         let incoming_ip = effective_ip.clone();
         let rtp_port_min = self.cfg.rtp_port_min;
         let rtp_port_max = self.cfg.rtp_port_max;
+        let pcm_rate = self.cfg.pcm_rate;
         tr.on_dialog_invite(Box::new(move |dlg, from, to, remote_sdp| {
             handle_dialog_incoming(
                 &inner_clone,
@@ -170,12 +171,14 @@ impl Phone {
                 &incoming_ip,
                 rtp_port_min,
                 rtp_port_max,
+                pcm_rate,
             );
         }));
 
         let inner_clone = Arc::clone(&self.inner);
+        let pcm_rate_incoming = self.cfg.pcm_rate;
         tr.on_incoming(Box::new(move |from, to| {
-            handle_incoming(&inner_clone, &from, &to);
+            handle_incoming(&inner_clone, &from, &to, pcm_rate_incoming);
         }));
 
         // Wire up BYE handling.
@@ -395,7 +398,7 @@ impl Phone {
             Ok(result) => {
                 // Production path: got a real dialog from SipUA.
                 // tr.dial() already consumed the 200 OK, so transition to Active.
-                let call = Call::new_outbound(result.dialog, opts);
+                let call = Call::new_outbound_with_pcm_rate(result.dialog, opts, self.cfg.pcm_rate);
                 call.set_local_media(&local_ip, rtp_port);
                 call.set_local_sdp(&local_sdp);
                 if let Some(ref key) = srtp_inline_key {
@@ -439,7 +442,7 @@ impl Phone {
                 }
 
                 let dlg = Arc::new(MockDialog::new());
-                let call = Call::new_outbound(dlg as Arc<dyn Dialog>, opts);
+                let call = Call::new_outbound_with_pcm_rate(dlg as Arc<dyn Dialog>, opts, self.cfg.pcm_rate);
                 // Wire phone-level callbacks (incl. dtmf_mode) BEFORE replay.
                 wire_phone_call_callbacks(&self.inner, &call);
                 (call, responses)
@@ -782,7 +785,7 @@ fn local_ip_for(host: &str) -> String {
 }
 
 /// Handles an incoming INVITE from the transport.
-fn handle_incoming(inner: &Arc<Mutex<Inner>>, from: &str, to: &str) {
+fn handle_incoming(inner: &Arc<Mutex<Inner>>, from: &str, to: &str, pcm_rate: PcmRate) {
     let (tr, incoming_fns) = {
         let guard = inner.lock();
         (guard.tr.clone(), guard.incoming.clone())
@@ -795,7 +798,7 @@ fn handle_incoming(inner: &Arc<Mutex<Inner>>, from: &str, to: &str) {
 
     // Create an inbound call with a stub dialog.
     let dlg = Arc::new(MockDialog::new());
-    let call = Call::new_inbound(dlg as Arc<dyn Dialog>);
+    let call = Call::new_inbound_with_pcm_rate(dlg as Arc<dyn Dialog>, pcm_rate);
 
     // Wire phone-level callbacks + call-tracking cleanup.
     wire_phone_call_callbacks(inner, &call);
@@ -877,6 +880,7 @@ fn handle_dialog_incoming(
     local_ip: &str,
     rtp_port_min: u16,
     rtp_port_max: u16,
+    pcm_rate: PcmRate,
 ) {
     // Check if this is a re-INVITE for an existing call (same Call-ID).
     let call_id = dlg.call_id();
@@ -913,7 +917,7 @@ fn handle_dialog_incoming(
     });
 
     // Create an inbound call with the real dialog.
-    let call = Call::new_inbound(dlg);
+    let call = Call::new_inbound_with_pcm_rate(dlg, pcm_rate);
     call.set_local_media(local_ip, actual_port);
     if use_srtp {
         match crate::srtp::generate_keying_material() {

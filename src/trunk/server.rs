@@ -254,7 +254,7 @@ impl Server {
             to_header,
         ));
 
-        let call = Call::new_outbound(dialog.clone(), DialOptions::default());
+        let call = Call::new_outbound_with_pcm_rate(dialog.clone(), DialOptions::default(), self.config.pcm_rate);
         call.set_local_media(&local_ip, rtp_port as i32);
         call.set_rtp_socket(rtp_socket);
 

@@ -15,6 +15,35 @@ pub enum DtmfMode {
     Both,
 }
 
+/// PCM sample rate for the audio pipeline.
+///
+/// This controls the sample rate of PCM frames exchanged with the application.
+/// G.711 codecs (PCMU/PCMA) will resample internally when set to 16kHz.
+/// G.722 operates natively at 16kHz, so no resampling is needed at that rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PcmRate {
+    /// 8000 Hz (default). Standard telephony rate, 160 samples per 20ms frame.
+    #[default]
+    Rate8000,
+    /// 16000 Hz (wideband). 320 samples per 20ms frame.
+    Rate16000,
+}
+
+impl PcmRate {
+    /// Returns the sample rate in Hz.
+    pub fn as_hz(self) -> u32 {
+        match self {
+            PcmRate::Rate8000 => 8000,
+            PcmRate::Rate16000 => 16000,
+        }
+    }
+
+    /// Returns the number of samples per 20ms frame.
+    pub fn samples_per_frame(self) -> u32 {
+        self.as_hz() / 50
+    }
+}
+
 /// Configuration for a [`Phone`](crate::phone::Phone) instance.
 ///
 /// Use [`PhoneBuilder`] for ergonomic construction with defaults.
@@ -78,8 +107,8 @@ pub struct Config {
     pub media_timeout: Duration,
     /// PCM frame size in samples. 0 uses the codec default.
     pub pcm_frame_size: usize,
-    /// PCM sample rate in Hz (default `8000`).
-    pub pcm_rate: u32,
+    /// PCM sample rate (default 8kHz).
+    pub pcm_rate: PcmRate,
     /// Enable SRTP (SDES-SRTP with AES_CM_128_HMAC_SHA1_80).
     pub srtp: bool,
     /// STUN server address (e.g. `"stun.l.google.com:19302"`).
@@ -143,7 +172,7 @@ impl Default for Config {
             jitter_buffer: Duration::from_millis(50),
             media_timeout: Duration::from_secs(30),
             pcm_frame_size: 0,
-            pcm_rate: 8000,
+            pcm_rate: PcmRate::Rate8000,
             srtp: false,
             stun_server: None,
             dtmf_mode: DtmfMode::Rfc4733,
@@ -299,8 +328,8 @@ impl PhoneBuilder {
         self
     }
 
-    /// Sets the PCM sample rate in Hz.
-    pub fn pcm_rate(mut self, rate: u32) -> Self {
+    /// Sets the PCM sample rate.
+    pub fn pcm_rate(mut self, rate: PcmRate) -> Self {
         self.config.pcm_rate = rate;
         self
     }
@@ -651,7 +680,7 @@ mod tests {
         assert_eq!(cfg.register_max_retry, 3);
         assert_eq!(cfg.media_timeout, Duration::from_secs(30));
         assert_eq!(cfg.jitter_buffer, Duration::from_millis(50));
-        assert_eq!(cfg.pcm_rate, 8000);
+        assert_eq!(cfg.pcm_rate, PcmRate::Rate8000);
     }
 
     #[test]
@@ -665,7 +694,7 @@ mod tests {
             .jitter_buffer(Duration::from_millis(100))
             .media_timeout(Duration::from_secs(60))
             .nat_keepalive(Duration::from_secs(30))
-            .pcm_rate(16000)
+            .pcm_rate(PcmRate::Rate16000)
             .build();
 
         assert_eq!(cfg.username, "alice");
@@ -679,7 +708,7 @@ mod tests {
         assert_eq!(cfg.jitter_buffer, Duration::from_millis(100));
         assert_eq!(cfg.media_timeout, Duration::from_secs(60));
         assert_eq!(cfg.nat_keepalive_interval, Some(Duration::from_secs(30)));
-        assert_eq!(cfg.pcm_rate, 16000);
+        assert_eq!(cfg.pcm_rate, PcmRate::Rate16000);
     }
 
     #[test]
