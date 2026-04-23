@@ -10,7 +10,7 @@ use tracing::info;
 use crate::callback_pool::spawn_callback;
 use crate::config::DialOptions;
 use crate::dialog::Dialog;
-use crate::dtmf;
+use crate::dtmf::{self, DTMF_PAYLOAD_TYPE};
 use crate::error::{Error, Result};
 use crate::media::{self, MediaChannels, MediaConfig, MediaTransport};
 use crate::sdp;
@@ -74,7 +74,14 @@ impl Drop for VideoUpgradeRequest {
 }
 
 /// Default codec preference order (payload types).
-const DEFAULT_CODEC_PREFS: &[i32] = &[8, 0, 9, 101, 111];
+const DEFAULT_CODEC_PREFS: &[i32] = &[
+    #[cfg(feature = "opus")]
+    Codec::Opus.payload_type(),
+    Codec::G722.payload_type(), 
+    Codec::PCMA.payload_type(),
+    Codec::PCMU.payload_type(),
+    DTMF_PAYLOAD_TYPE as i32,
+];
 
 fn new_call_id() -> String {
     let mut buf = [0u8; 16];

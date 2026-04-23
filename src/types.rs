@@ -463,7 +463,7 @@ pub enum Codec {
 
 impl Codec {
     /// Returns the RTP payload type number.
-    pub fn payload_type(self) -> i32 {
+    pub const fn payload_type(self) -> i32 {
         self as i32
     }
 
