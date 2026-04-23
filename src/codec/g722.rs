@@ -11,6 +11,7 @@
 //   Chengxiang Lu and Alex Hauptmann
 
 use super::CodecProcessor;
+use crate::config::PcmRate;
 
 // ---------------------------------------------------------------------------
 // Core algorithm types and helpers
@@ -456,22 +457,22 @@ impl G722Decoder {
 pub struct G722Processor {
     enc: G722Encoder,
     dec: G722Decoder,
-    pcm_rate: u32,
+    pcm_rate: PcmRate,
 }
 
 impl Default for G722Processor {
     fn default() -> Self {
-        Self::new(8000)
+        Self::new(PcmRate::Rate8000)
     }
 }
 
 impl G722Processor {
     /// Creates a new G.722 processor.
     ///
-    /// `pcm_rate` is the PCM sample rate of the pipeline (typically 8000).
-    /// When `pcm_rate` is 8000, 2:1 resampling is applied to bridge the
-    /// 16kHz G.722 native rate.
-    pub fn new(pcm_rate: u32) -> Self {
+    /// `pcm_rate` is the PCM sample rate of the pipeline.
+    /// When `pcm_rate` is 8kHz, 2:1 resampling is applied to bridge the
+    /// 16kHz G.722 native rate. At 16kHz, no resampling is needed.
+    pub fn new(pcm_rate: PcmRate) -> Self {
         // eight_k=true tells the encoder/decoder to skip the QMF filters
         // and work directly with sub-band samples. We set this to false
         // because we handle the 8k resampling ourselves at the PCM level.
@@ -488,21 +489,23 @@ impl CodecProcessor for G722Processor {
         // G.722 at 64kbps: each byte decodes to 2 samples at 16kHz
         let samples = self.dec.decode(payload);
 
-        if self.pcm_rate == 8000 {
-            // Decimate 2:1: take every other sample (16kHz → 8kHz)
-            samples.iter().step_by(2).copied().collect()
-        } else {
-            samples
+        match self.pcm_rate {
+            PcmRate::Rate8000 => {
+                // Decimate 2:1: take every other sample (16kHz → 8kHz)
+                samples.iter().step_by(2).copied().collect()
+            }
+            PcmRate::Rate16000 => samples,
         }
     }
 
     fn encode(&mut self, samples: &[i16]) -> Vec<u8> {
-        if self.pcm_rate == 8000 {
-            // Upsample 2:1: duplicate each sample (8kHz → 16kHz)
-            let upsampled: Vec<i16> = samples.iter().flat_map(|&s| [s, s]).collect();
-            self.enc.encode(&upsampled)
-        } else {
-            self.enc.encode(samples)
+        match self.pcm_rate {
+            PcmRate::Rate8000 => {
+                // Upsample 2:1: duplicate each sample (8kHz → 16kHz)
+                let upsampled: Vec<i16> = samples.iter().flat_map(|&s| [s, s]).collect();
+                self.enc.encode(&upsampled)
+            }
+            PcmRate::Rate16000 => self.enc.encode(samples),
         }
     }
 
@@ -516,8 +519,7 @@ impl CodecProcessor for G722Processor {
     }
 
     fn samples_per_frame(&self) -> u32 {
-        // 20ms at 8kHz = 160 samples (matching the 8kHz PCM pipeline)
-        160
+        self.pcm_rate.samples_per_frame()
     }
 }
 
@@ -527,7 +529,7 @@ mod tests {
 
     #[test]
     fn processor_interface() {
-        let cp = G722Processor::new(8000);
+        let cp = G722Processor::new(PcmRate::Rate8000);
         assert_eq!(cp.payload_type(), 9);
         assert_eq!(cp.clock_rate(), 8000);
         assert_eq!(cp.samples_per_frame(), 160);
@@ -535,7 +537,7 @@ mod tests {
 
     #[test]
     fn encode_decode_silence() {
-        let mut cp = G722Processor::new(8000);
+        let mut cp = G722Processor::new(PcmRate::Rate8000);
         let silence = vec![0i16; 160];
         let encoded = cp.encode(&silence);
         // 160 samples at 8kHz → 320 samples at 16kHz → 160 bytes at 64kbps
@@ -550,7 +552,7 @@ mod tests {
 
     #[test]
     fn round_trip_tone() {
-        let mut cp = G722Processor::new(8000);
+        let mut cp = G722Processor::new(PcmRate::Rate8000);
         // Generate a 400Hz tone at 8kHz
         let samples: Vec<i16> = (0..160)
             .map(|i| {
@@ -577,7 +579,7 @@ mod tests {
 
     #[test]
     fn encode_output_size() {
-        let mut cp = G722Processor::new(8000);
+        let mut cp = G722Processor::new(PcmRate::Rate8000);
         // 80 samples at 8kHz → 160 at 16kHz → 80 bytes
         let samples = vec![0i16; 80];
         let encoded = cp.encode(&samples);
@@ -586,7 +588,7 @@ mod tests {
 
     #[test]
     fn decode_output_size() {
-        let mut cp = G722Processor::new(8000);
+        let mut cp = G722Processor::new(PcmRate::Rate8000);
         // 80 bytes → 160 samples at 16kHz → 80 at 8kHz
         let payload = vec![0u8; 80];
         let decoded = cp.decode(&payload);
@@ -597,7 +599,7 @@ mod tests {
     fn stateful_encoding() {
         // Encoding the same input twice should produce different output
         // because G.722 is a stateful ADPCM codec.
-        let mut cp = G722Processor::new(8000);
+        let mut cp = G722Processor::new(PcmRate::Rate8000);
         let tone: Vec<i16> = (0..160)
             .map(|i| ((i as f64 * 0.1).sin() * 5000.0) as i16)
             .collect();
@@ -633,7 +635,7 @@ mod tests {
 
     #[test]
     fn multiple_frames() {
-        let mut cp = G722Processor::new(8000);
+        let mut cp = G722Processor::new(PcmRate::Rate8000);
         // Encode and decode 3 consecutive frames
         for frame in 0..3 {
             let samples: Vec<i16> = (0..160)
@@ -646,6 +648,63 @@ mod tests {
             assert_eq!(encoded.len(), 160, "frame {frame} encode size");
             let decoded = cp.decode(&encoded);
             assert_eq!(decoded.len(), 160, "frame {frame} decode size");
+        }
+    }
+
+    #[test]
+    fn samples_per_frame_8k() {
+        let cp = G722Processor::new(PcmRate::Rate8000);
+        assert_eq!(cp.samples_per_frame(), 160);
+    }
+
+    #[test]
+    fn samples_per_frame_16k() {
+        let cp = G722Processor::new(PcmRate::Rate16000);
+        assert_eq!(cp.samples_per_frame(), 320);
+    }
+
+    #[test]
+    fn processor_16k_no_resampling() {
+        // At 16kHz, G.722 should pass through without resampling
+        // (G.722 is natively 16kHz)
+        let mut cp = G722Processor::new(PcmRate::Rate16000);
+
+        // 320 samples at 16kHz (20ms)
+        let samples: Vec<i16> = (0..320)
+            .map(|i| {
+                let t = i as f64 / 16000.0;
+                (f64::sin(2.0 * std::f64::consts::PI * 1000.0 * t) * 8000.0) as i16
+            })
+            .collect();
+
+        let encoded = cp.encode(&samples);
+        // 320 samples -> 160 bytes (2 samples per byte, no resampling)
+        assert_eq!(encoded.len(), 160);
+
+        let decoded = cp.decode(&encoded);
+        // 160 bytes -> 320 samples (no resampling)
+        assert_eq!(decoded.len(), 320);
+
+        // Energy should be well preserved since no resampling artifacts
+        let orig_energy: f64 = samples.iter().map(|&s| (s as f64).powi(2)).sum();
+        let dec_energy: f64 = decoded.iter().map(|&s| (s as f64).powi(2)).sum();
+        let ratio = dec_energy / orig_energy;
+        assert!(
+            (0.3..3.0).contains(&ratio),
+            "energy ratio {ratio} out of range"
+        );
+    }
+
+    #[test]
+    fn silence_16k() {
+        let mut cp = G722Processor::new(PcmRate::Rate16000);
+        let silence = vec![0i16; 320];
+        let encoded = cp.encode(&silence);
+        assert_eq!(encoded.len(), 160);
+        let decoded = cp.decode(&encoded);
+        assert_eq!(decoded.len(), 320);
+        for (i, &s) in decoded.iter().enumerate() {
+            assert!((s as i32).abs() < 50, "sample {i} not near zero: {s}");
         }
     }
 }

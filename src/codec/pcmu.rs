@@ -1,4 +1,5 @@
 use super::CodecProcessor;
+use crate::config::PcmRate;
 
 const MU_LAW_BIAS: i32 = 0x84; // 132
 const MU_LAW_CLIP: i32 = 32635;
@@ -53,33 +54,57 @@ fn encode_mu_law(sample: i16) -> u8 {
 }
 
 /// G.711 mu-law codec processor (ITU-T G.711, payload type 0).
-pub struct PcmuProcessor;
+///
+/// When used with a 16kHz PCM pipeline, simple 2:1 resampling is applied:
+/// - **Encode**: downsample 16kHz to 8kHz (take every other sample)
+/// - **Decode**: upsample 8kHz to 16kHz (duplicate each sample)
+pub struct PcmuProcessor {
+    pcm_rate: PcmRate,
+}
 
 impl Default for PcmuProcessor {
     fn default() -> Self {
-        Self::new()
+        Self::new(PcmRate::Rate8000)
     }
 }
 
 impl PcmuProcessor {
-    pub fn new() -> Self {
+    pub fn new(pcm_rate: PcmRate) -> Self {
         // Force lazy init of tables.
         let _ = &*MU_LAW_DECODE_TABLE;
         let _ = &*MU_LAW_EXP_LUT;
-        PcmuProcessor
+        PcmuProcessor { pcm_rate }
     }
 }
 
 impl CodecProcessor for PcmuProcessor {
     fn decode(&mut self, payload: &[u8]) -> Vec<i16> {
-        payload
+        let decoded: Vec<i16> = payload
             .iter()
             .map(|&b| MU_LAW_DECODE_TABLE[b as usize])
-            .collect()
+            .collect();
+
+        match self.pcm_rate {
+            PcmRate::Rate16000 => {
+                // Upsample 2:1: duplicate each sample (8kHz → 16kHz)
+                decoded.iter().flat_map(|&s| [s, s]).collect()
+            }
+            PcmRate::Rate8000 => decoded,
+        }
     }
 
     fn encode(&mut self, samples: &[i16]) -> Vec<u8> {
-        samples.iter().map(|&s| encode_mu_law(s)).collect()
+        match self.pcm_rate {
+            PcmRate::Rate16000 => {
+                // Downsample 2:1: take every other sample (16kHz → 8kHz)
+                samples
+                    .iter()
+                    .step_by(2)
+                    .map(|&s| encode_mu_law(s))
+                    .collect()
+            }
+            PcmRate::Rate8000 => samples.iter().map(|&s| encode_mu_law(s)).collect(),
+        }
     }
 
     fn payload_type(&self) -> u8 {
@@ -91,7 +116,7 @@ impl CodecProcessor for PcmuProcessor {
     }
 
     fn samples_per_frame(&self) -> u32 {
-        160
+        self.pcm_rate.samples_per_frame()
     }
 }
 
@@ -101,7 +126,7 @@ mod tests {
 
     #[test]
     fn decode_known_values() {
-        let mut cp = PcmuProcessor::new();
+        let mut cp = PcmuProcessor::new(PcmRate::Rate8000);
         // 0xFF is mu-law silence -> 0
         assert_eq!(cp.decode(&[0xFF])[0], 0);
         // 0x80 -> large positive
@@ -112,7 +137,7 @@ mod tests {
 
     #[test]
     fn encode_known_values() {
-        let mut cp = PcmuProcessor::new();
+        let mut cp = PcmuProcessor::new(PcmRate::Rate8000);
         // 0 -> 0xFF (silence)
         assert_eq!(cp.encode(&[0])[0], 0xFF);
         // Positive and negative samples should differ.
@@ -123,7 +148,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let mut cp = PcmuProcessor::new();
+        let mut cp = PcmuProcessor::new(PcmRate::Rate8000);
         let test_samples: Vec<i16> = vec![0, 100, -100, 1000, -1000, 8000, -8000, 16000, -16000];
         for &sample in &test_samples {
             let encoded = cp.encode(&[sample]);
@@ -142,7 +167,7 @@ mod tests {
 
     #[test]
     fn frame_size() {
-        let mut cp = PcmuProcessor::new();
+        let mut cp = PcmuProcessor::new(PcmRate::Rate8000);
         // 160 bytes PCMU <-> 160 samples
         let payload = vec![0u8; 160];
         let samples = cp.decode(&payload);
@@ -155,10 +180,61 @@ mod tests {
 
     #[test]
     fn silence() {
-        let mut cp = PcmuProcessor::new();
+        let mut cp = PcmuProcessor::new(PcmRate::Rate8000);
         let silence = vec![0i16; 160];
         let encoded = cp.encode(&silence);
         let decoded = cp.decode(&encoded);
+        for (i, &s) in decoded.iter().enumerate() {
+            assert!((s as f64).abs() <= 8.0, "sample {i} not near zero: {s}");
+        }
+    }
+
+    #[test]
+    fn samples_per_frame_8k() {
+        let cp = PcmuProcessor::new(PcmRate::Rate8000);
+        assert_eq!(cp.samples_per_frame(), 160);
+    }
+
+    #[test]
+    fn samples_per_frame_16k() {
+        let cp = PcmuProcessor::new(PcmRate::Rate16000);
+        assert_eq!(cp.samples_per_frame(), 320);
+    }
+
+    #[test]
+    fn round_trip_16k() {
+        let mut cp = PcmuProcessor::new(PcmRate::Rate16000);
+        // 320 samples at 16kHz encode to 160 bytes, decode back to 320 samples
+        let samples: Vec<i16> = (0..320)
+            .map(|i| ((i as f64 * 0.05).sin() * 8000.0) as i16)
+            .collect();
+
+        let encoded = cp.encode(&samples);
+        // 320 samples -> 160 bytes (downsample 2:1)
+        assert_eq!(encoded.len(), 160);
+
+        let decoded = cp.decode(&encoded);
+        // 160 bytes -> 320 samples (upsample 2:1)
+        assert_eq!(decoded.len(), 320);
+
+        // Check energy is preserved (lossy codec, but shape should be similar)
+        let orig_energy: f64 = samples.iter().map(|&s| (s as f64).powi(2)).sum();
+        let dec_energy: f64 = decoded.iter().map(|&s| (s as f64).powi(2)).sum();
+        let ratio = dec_energy / orig_energy;
+        assert!(
+            (0.5..2.0).contains(&ratio),
+            "energy ratio {ratio} out of range"
+        );
+    }
+
+    #[test]
+    fn silence_16k() {
+        let mut cp = PcmuProcessor::new(PcmRate::Rate16000);
+        let silence = vec![0i16; 320];
+        let encoded = cp.encode(&silence);
+        assert_eq!(encoded.len(), 160);
+        let decoded = cp.decode(&encoded);
+        assert_eq!(decoded.len(), 320);
         for (i, &s) in decoded.iter().enumerate() {
             assert!((s as f64).abs() <= 8.0, "sample {i} not near zero: {s}");
         }
