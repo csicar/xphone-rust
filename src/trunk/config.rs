@@ -1,5 +1,7 @@
 use std::net::IpAddr;
 
+use crate::config::PcmRate;
+
 /// Configuration for the SIP trunk host server.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -14,6 +16,9 @@ pub struct ServerConfig {
     /// IP address advertised in SDP for RTP media. When the server listens on
     /// `0.0.0.0`, this must be set to the reachable IP (e.g. a container IP).
     pub rtp_address: Option<IpAddr>,
+    /// PCM Rate used as the intermal representation. 
+    /// The packets you receive and send are expected to be in this sample rate
+    pub pcm_rate: PcmRate,
 }
 
 impl Default for ServerConfig {
@@ -24,6 +29,7 @@ impl Default for ServerConfig {
             rtp_port_min: 0,
             rtp_port_max: 0,
             rtp_address: None,
+            pcm_rate: PcmRate::Rate8000,
         }
     }
 }
