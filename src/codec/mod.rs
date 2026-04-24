@@ -32,7 +32,7 @@ pub fn new_codec_processor(payload_type: i32, pcm_rate: PcmRate) -> Option<Box<d
         #[cfg(feature = "g729-codec")]
         18 => g729_codec::G729Processor::new().map(|p| Box::new(p) as Box<dyn CodecProcessor>),
         #[cfg(feature = "opus-codec")]
-        111 => opus_codec::OpusProcessor::new().map(|p| Box::new(p) as Box<dyn CodecProcessor>),
+        115 => opus_codec::OpusProcessor::new().map(|p| Box::new(p) as Box<dyn CodecProcessor>),
         _ => None,
     }
 }
@@ -112,14 +112,14 @@ mod tests {
     #[cfg(not(feature = "opus-codec"))]
     #[test]
     fn codec_processor_opus_without_feature_returns_none() {
-        assert!(new_codec_processor(111, PcmRate::Rate8000).is_none());
+        assert!(new_codec_processor(115, PcmRate::Rate8000).is_none());
     }
 
     #[cfg(feature = "opus-codec")]
     #[test]
     fn codec_processor_opus_with_feature_returns_some() {
-        let cp = new_codec_processor(111, PcmRate::Rate8000).unwrap();
-        assert_eq!(cp.payload_type(), 111);
+        let cp = new_codec_processor(115, PcmRate::Rate8000).unwrap();
+        assert_eq!(cp.payload_type(), 115);
         assert_eq!(cp.clock_rate(), 48000);
         assert_eq!(cp.samples_per_frame(), 960);
     }

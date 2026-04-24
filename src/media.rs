@@ -1226,7 +1226,7 @@ mod tests {
         let pkt = RtpPacket {
             header: RtpHeader {
                 version: 2,
-                payload_type: 111,
+                payload_type: 115,
                 sequence_number: 999,
                 timestamp: 12345,
                 ssrc: 9999,
@@ -1239,7 +1239,7 @@ mod tests {
         let sent = read_pkt(&ch.sent_rtp.as_ref().unwrap().rx, 200).unwrap();
         assert_eq!(sent.header.sequence_number, 999);
         assert_eq!(sent.header.timestamp, 12345);
-        assert_eq!(sent.header.payload_type, 111);
+        assert_eq!(sent.header.payload_type, 115);
         assert_eq!(sent.payload, vec![0xDE, 0xAD]);
 
         stream.stop();

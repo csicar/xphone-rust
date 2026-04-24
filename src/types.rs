@@ -457,8 +457,8 @@ pub enum Codec {
     G722 = 9,
     /// G.729 (payload type 18).
     G729 = 18,
-    /// Opus (payload type 111).
-    Opus = 111,
+    /// Opus (payload type 115).
+    Opus = 115,
 }
 
 impl Codec {
@@ -474,7 +474,7 @@ impl Codec {
             8 => Some(Codec::PCMA),
             9 => Some(Codec::G722),
             18 => Some(Codec::G729),
-            111 => Some(Codec::Opus),
+            115 => Some(Codec::Opus),
             _ => None,
         }
     }
@@ -528,7 +528,7 @@ mod tests {
         assert_eq!(Codec::PCMA.payload_type(), 8);
         assert_eq!(Codec::G722.payload_type(), 9);
         assert_eq!(Codec::G729.payload_type(), 18);
-        assert_eq!(Codec::Opus.payload_type(), 111);
+        assert_eq!(Codec::Opus.payload_type(), 115);
     }
 
     #[test]
@@ -537,7 +537,7 @@ mod tests {
         assert_eq!(Codec::from_payload_type(8), Some(Codec::PCMA));
         assert_eq!(Codec::from_payload_type(9), Some(Codec::G722));
         assert_eq!(Codec::from_payload_type(18), Some(Codec::G729));
-        assert_eq!(Codec::from_payload_type(111), Some(Codec::Opus));
+        assert_eq!(Codec::from_payload_type(115), Some(Codec::Opus));
         assert_eq!(Codec::from_payload_type(99), None);
     }
 

@@ -585,6 +585,7 @@ impl Call {
             .first()
             .map(|m| m.codecs.as_slice())
             .unwrap_or(&[]);
+        
         let prefs = Self::resolve_codec_prefs(inner);
 
         // If remote offers video and we have a video socket, build audio+video answer.
@@ -2801,7 +2802,7 @@ mod tests {
         let call = Call::new_inbound(mock_dlg());
         call.set_remote_sdp(&remote_sdp);
         call.accept().unwrap();
-        // Default prefs are [8, 0, 9, 101, 111], so PCMA (8) wins.
+        // Default prefs are [8, 0, 9, 101, 115], so PCMA (8) wins.
         assert_eq!(call.codec(), Codec::PCMA);
     }
 

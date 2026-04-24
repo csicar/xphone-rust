@@ -1,4 +1,4 @@
-// Opus codec implementation (RFC 6716, payload type 111).
+// Opus codec implementation (RFC 6716, payload type 115).
 //
 // Uses the `opus` crate (libopus FFI) gated behind the `opus-codec` feature.
 // The encoder/decoder operate at 8kHz mono to match the pipeline's PCM rate,
@@ -7,7 +7,7 @@
 use super::CodecProcessor;
 use opus::{Application, Channels, Decoder, Encoder};
 
-const PAYLOAD_TYPE: u8 = 111;
+const PAYLOAD_TYPE: u8 = 115;
 const CLOCK_RATE: u32 = 48000;
 const PCM_RATE: u32 = 8000;
 const SAMPLES_PER_FRAME: u32 = 960; // 20ms at 48kHz clock
@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn interface() {
         let p = OpusProcessor::new().unwrap();
-        assert_eq!(p.payload_type(), 111);
+        assert_eq!(p.payload_type(), 115);
         assert_eq!(p.clock_rate(), 48000);
         assert_eq!(p.samples_per_frame(), 960);
     }
