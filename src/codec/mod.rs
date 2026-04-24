@@ -32,7 +32,7 @@ pub fn new_codec_processor(payload_type: i32, pcm_rate: PcmRate) -> Option<Box<d
         #[cfg(feature = "g729-codec")]
         18 => g729_codec::G729Processor::new().map(|p| Box::new(p) as Box<dyn CodecProcessor>),
         #[cfg(feature = "opus-codec")]
-        115 => opus_codec::OpusProcessor::new().map(|p| Box::new(p) as Box<dyn CodecProcessor>),
+        115 => opus_codec::OpusProcessor::new(pcm_rate).map(|p| Box::new(p) as Box<dyn CodecProcessor>),
         _ => None,
     }
 }

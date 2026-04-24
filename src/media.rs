@@ -568,7 +568,7 @@ pub fn start_media(
                         continue;
                     }
 
-                    rtcp_stats.record_rtp_received(&pkt, pcm_rate as u32);
+                    rtcp_stats.record_rtp_received(&pkt, pcm_rate.as_hz());
                     jb.push(pkt);
                     last_rtp_time = Instant::now();
                     drain_jb_inline(&mut jb, &mut cp, &channels);

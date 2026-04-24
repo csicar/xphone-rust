@@ -29,7 +29,7 @@ impl Default for ServerConfig {
             rtp_port_min: 0,
             rtp_port_max: 0,
             rtp_address: None,
-            pcm_rate: PcmRate::Rate8000,
+            pcm_rate: PcmRate::default(),
         }
     }
 }

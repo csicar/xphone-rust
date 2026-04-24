@@ -1,34 +1,41 @@
 // Opus codec implementation (RFC 6716, payload type 115).
 //
 // Uses the `opus` crate (libopus FFI) gated behind the `opus-codec` feature.
-// The encoder/decoder operate at 8kHz mono to match the pipeline's PCM rate,
+// The encoder/decoder operate at the configured PCM rate (8kHz or 16kHz),
 // but RTP timestamps use the 48kHz clock per RFC 7587.
 
 use super::CodecProcessor;
+use crate::config::PcmRate;
 use opus::{Application, Channels, Decoder, Encoder};
 
 const PAYLOAD_TYPE: u8 = 115;
 const CLOCK_RATE: u32 = 48000;
-const PCM_RATE: u32 = 8000;
-const SAMPLES_PER_FRAME: u32 = 960; // 20ms at 48kHz clock
-const MAX_DECODE_SAMPLES: usize = 960; // 120ms at 8kHz — handles up to 60ms Opus frames
+const SAMPLES_PER_FRAME: u32 = 960; // 20ms at 48kHz clock (RTP timestamp increment)
 
 pub struct OpusProcessor {
     enc: Encoder,
     dec: Decoder,
+    pcm_rate: PcmRate,
 }
 
 impl OpusProcessor {
-    pub fn new() -> Option<Self> {
-        let enc = Encoder::new(PCM_RATE, Channels::Mono, Application::Voip).ok()?;
-        let dec = Decoder::new(PCM_RATE, Channels::Mono).ok()?;
-        Some(Self { enc, dec })
+    pub fn new(pcm_rate: PcmRate) -> Option<Self> {
+        let rate = pcm_rate.as_hz();
+        let enc = Encoder::new(rate, Channels::Mono, Application::Voip).ok()?;
+        let dec = Decoder::new(rate, Channels::Mono).ok()?;
+        Some(Self { enc, dec, pcm_rate })
+    }
+
+    /// Maximum decode buffer size (handles up to 120ms Opus frames).
+    fn max_decode_samples(&self) -> usize {
+        // 120ms at the configured PCM rate
+        (self.pcm_rate.as_hz() as usize) * 120 / 1000
     }
 }
 
 impl CodecProcessor for OpusProcessor {
     fn decode(&mut self, payload: &[u8]) -> Vec<i16> {
-        let mut out = vec![0i16; MAX_DECODE_SAMPLES];
+        let mut out = vec![0i16; self.max_decode_samples()];
         match self.dec.decode(payload, &mut out, false) {
             Ok(n) => {
                 out.truncate(n);
@@ -60,7 +67,6 @@ impl CodecProcessor for OpusProcessor {
     }
 
     /// RTP timestamp increment per frame (48kHz clock per RFC 7587).
-    /// The actual PCM buffer size is PCM_FRAME_SIZE (160 samples at 8kHz).
     fn samples_per_frame(&self) -> u32 {
         SAMPLES_PER_FRAME
     }
@@ -70,24 +76,35 @@ impl CodecProcessor for OpusProcessor {
 mod tests {
     use super::*;
 
-    const PCM_FRAME_SIZE: usize = 160; // 20ms at 8kHz
+    fn frame_size(rate: PcmRate) -> usize {
+        rate.samples_per_frame() as usize
+    }
 
     #[test]
-    fn interface() {
-        let p = OpusProcessor::new().unwrap();
+    fn interface_8k() {
+        let p = OpusProcessor::new(PcmRate::Rate8000).unwrap();
         assert_eq!(p.payload_type(), 115);
         assert_eq!(p.clock_rate(), 48000);
         assert_eq!(p.samples_per_frame(), 960);
     }
 
     #[test]
-    fn round_trip_silence() {
-        let mut p = OpusProcessor::new().unwrap();
-        let silence = vec![0i16; PCM_FRAME_SIZE];
+    fn interface_16k() {
+        let p = OpusProcessor::new(PcmRate::Rate16000).unwrap();
+        assert_eq!(p.payload_type(), 115);
+        assert_eq!(p.clock_rate(), 48000);
+        assert_eq!(p.samples_per_frame(), 960); // RTP timestamp increment stays 960
+    }
+
+    #[test]
+    fn round_trip_silence_8k() {
+        let rate = PcmRate::Rate8000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let silence = vec![0i16; frame_size(rate)];
         let encoded = p.encode(&silence);
         assert!(!encoded.is_empty());
         let decoded = p.decode(&encoded);
-        assert_eq!(decoded.len(), PCM_FRAME_SIZE);
+        assert_eq!(decoded.len(), frame_size(rate));
         // Silence should decode to near-zero values
         for &s in &decoded {
             assert!(s.abs() < 100, "expected near-silence, got {}", s);
@@ -95,41 +112,91 @@ mod tests {
     }
 
     #[test]
-    fn round_trip_tone() {
-        let mut p = OpusProcessor::new().unwrap();
-        let tone: Vec<i16> = (0..PCM_FRAME_SIZE)
+    fn round_trip_silence_16k() {
+        let rate = PcmRate::Rate16000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let silence = vec![0i16; frame_size(rate)];
+        let encoded = p.encode(&silence);
+        assert!(!encoded.is_empty());
+        let decoded = p.decode(&encoded);
+        assert_eq!(decoded.len(), frame_size(rate));
+        for &s in &decoded {
+            assert!(s.abs() < 100, "expected near-silence, got {}", s);
+        }
+    }
+
+    #[test]
+    fn round_trip_tone_8k() {
+        let rate = PcmRate::Rate8000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let tone: Vec<i16> = (0..frame_size(rate))
             .map(|i| {
-                let t = i as f64 / PCM_RATE as f64;
+                let t = i as f64 / rate.as_hz() as f64;
                 (f64::sin(2.0 * std::f64::consts::PI * 440.0 * t) * 16000.0) as i16
             })
             .collect();
         let encoded = p.encode(&tone);
         assert!(!encoded.is_empty());
         let decoded = p.decode(&encoded);
-        assert_eq!(decoded.len(), PCM_FRAME_SIZE);
+        assert_eq!(decoded.len(), frame_size(rate));
         // Should have non-trivial energy
         let energy: i64 = decoded.iter().map(|&s| (s as i64) * (s as i64)).sum();
         assert!(energy > 0, "decoded tone should have energy");
     }
 
     #[test]
-    fn compression() {
-        let mut p = OpusProcessor::new().unwrap();
-        let pcm = vec![0i16; PCM_FRAME_SIZE];
+    fn round_trip_tone_16k() {
+        let rate = PcmRate::Rate16000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let tone: Vec<i16> = (0..frame_size(rate))
+            .map(|i| {
+                let t = i as f64 / rate.as_hz() as f64;
+                (f64::sin(2.0 * std::f64::consts::PI * 440.0 * t) * 16000.0) as i16
+            })
+            .collect();
+        let encoded = p.encode(&tone);
+        assert!(!encoded.is_empty());
+        let decoded = p.decode(&encoded);
+        assert_eq!(decoded.len(), frame_size(rate));
+        let energy: i64 = decoded.iter().map(|&s| (s as i64) * (s as i64)).sum();
+        assert!(energy > 0, "decoded tone should have energy");
+    }
+
+    #[test]
+    fn compression_8k() {
+        let rate = PcmRate::Rate8000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let pcm = vec![0i16; frame_size(rate)];
         let encoded = p.encode(&pcm);
         // Opus compressed output should be smaller than raw PCM (320 bytes)
         assert!(
-            encoded.len() < PCM_FRAME_SIZE * 2,
+            encoded.len() < frame_size(rate) * 2,
             "encoded {} bytes >= raw {} bytes",
             encoded.len(),
-            PCM_FRAME_SIZE * 2
+            frame_size(rate) * 2
+        );
+    }
+
+    #[test]
+    fn compression_16k() {
+        let rate = PcmRate::Rate16000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let pcm = vec![0i16; frame_size(rate)];
+        let encoded = p.encode(&pcm);
+        // Opus compressed output should be smaller than raw PCM (320 bytes)
+        assert!(
+            encoded.len() < frame_size(rate) * 2,
+            "encoded {} bytes >= raw {} bytes",
+            encoded.len(),
+            frame_size(rate) * 2
         );
     }
 
     #[test]
     fn output_size_bounded() {
-        let mut p = OpusProcessor::new().unwrap();
-        let tone: Vec<i16> = (0..PCM_FRAME_SIZE)
+        let rate = PcmRate::Rate8000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let tone: Vec<i16> = (0..frame_size(rate))
             .map(|i| ((i as f64 * 0.1).sin() * 20000.0) as i16)
             .collect();
         let encoded = p.encode(&tone);
@@ -140,8 +207,9 @@ mod tests {
 
     #[test]
     fn stateful_encoding() {
-        let mut p = OpusProcessor::new().unwrap();
-        let pcm = vec![1000i16; PCM_FRAME_SIZE];
+        let rate = PcmRate::Rate8000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let pcm = vec![1000i16; frame_size(rate)];
         let first = p.encode(&pcm);
         let second = p.encode(&pcm);
         // Opus is stateful — second frame may differ from first
@@ -151,16 +219,44 @@ mod tests {
     }
 
     #[test]
-    fn multi_frame_round_trip() {
-        let mut p = OpusProcessor::new().unwrap();
+    fn multi_frame_round_trip_8k() {
+        let rate = PcmRate::Rate8000;
+        let mut p = OpusProcessor::new(rate).unwrap();
         for i in 0..5 {
-            let pcm: Vec<i16> = (0..PCM_FRAME_SIZE)
+            let pcm: Vec<i16> = (0..frame_size(rate))
                 .map(|j| ((j as f64 + i as f64 * 100.0) * 0.05).sin() as i16 * 10000)
                 .collect();
             let encoded = p.encode(&pcm);
             assert!(!encoded.is_empty(), "frame {} encode failed", i);
             let decoded = p.decode(&encoded);
-            assert_eq!(decoded.len(), PCM_FRAME_SIZE, "frame {} decode size", i);
+            assert_eq!(decoded.len(), frame_size(rate), "frame {} decode size", i);
         }
+    }
+
+    #[test]
+    fn multi_frame_round_trip_16k() {
+        let rate = PcmRate::Rate16000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        for i in 0..5 {
+            let pcm: Vec<i16> = (0..frame_size(rate))
+                .map(|j| ((j as f64 + i as f64 * 100.0) * 0.05).sin() as i16 * 10000)
+                .collect();
+            let encoded = p.encode(&pcm);
+            assert!(!encoded.is_empty(), "frame {} encode failed", i);
+            let decoded = p.decode(&encoded);
+            assert_eq!(decoded.len(), frame_size(rate), "frame {} decode size", i);
+        }
+    }
+
+    #[test]
+    fn max_decode_samples_8k() {
+        let p = OpusProcessor::new(PcmRate::Rate8000).unwrap();
+        assert_eq!(p.max_decode_samples(), 960); // 120ms at 8kHz
+    }
+
+    #[test]
+    fn max_decode_samples_16k() {
+        let p = OpusProcessor::new(PcmRate::Rate16000).unwrap();
+        assert_eq!(p.max_decode_samples(), 1920); // 120ms at 16kHz
     }
 }
