@@ -266,4 +266,96 @@ mod tests {
         let p = OpusProcessor::new(PcmRate::Rate16000).unwrap();
         assert_eq!(p.max_decode_samples(), 1920); // 120ms at 16kHz
     }
+
+    #[test]
+    fn max_decode_samples_24k() {
+        let p = OpusProcessor::new(PcmRate::Rate24000).unwrap();
+        assert_eq!(p.max_decode_samples(), 2880); // 120ms at 24kHz
+    }
+
+    #[test]
+    fn max_decode_samples_48k() {
+        let p = OpusProcessor::new(PcmRate::Rate48000).unwrap();
+        assert_eq!(p.max_decode_samples(), 5760); // 120ms at 48kHz
+    }
+
+    #[test]
+    fn interface_24k() {
+        let p = OpusProcessor::new(PcmRate::Rate24000).unwrap();
+        assert_eq!(p.payload_type(), 115);
+        assert_eq!(p.clock_rate(), 48000);
+        assert_eq!(p.samples_per_frame(), 960); // RTP timestamp increment stays 960
+    }
+
+    #[test]
+    fn interface_48k() {
+        let p = OpusProcessor::new(PcmRate::Rate48000).unwrap();
+        assert_eq!(p.payload_type(), 115);
+        assert_eq!(p.clock_rate(), 48000);
+        assert_eq!(p.samples_per_frame(), 960); // RTP timestamp increment stays 960
+    }
+
+    #[test]
+    fn round_trip_silence_24k() {
+        let rate = PcmRate::Rate24000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let silence = vec![0i16; frame_size(rate)];
+        let encoded = p.encode(&silence);
+        assert!(!encoded.is_empty());
+        let decoded = p.decode(&encoded);
+        assert_eq!(decoded.len(), frame_size(rate));
+        for &s in &decoded {
+            assert!(s.abs() < 100, "expected near-silence, got {}", s);
+        }
+    }
+
+    #[test]
+    fn round_trip_silence_48k() {
+        let rate = PcmRate::Rate48000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let silence = vec![0i16; frame_size(rate)];
+        let encoded = p.encode(&silence);
+        assert!(!encoded.is_empty());
+        let decoded = p.decode(&encoded);
+        assert_eq!(decoded.len(), frame_size(rate));
+        for &s in &decoded {
+            assert!(s.abs() < 100, "expected near-silence, got {}", s);
+        }
+    }
+
+    #[test]
+    fn round_trip_tone_24k() {
+        let rate = PcmRate::Rate24000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let tone: Vec<i16> = (0..frame_size(rate))
+            .map(|i| {
+                let t = i as f64 / rate.as_hz() as f64;
+                (f64::sin(2.0 * std::f64::consts::PI * 440.0 * t) * 16000.0) as i16
+            })
+            .collect();
+        let encoded = p.encode(&tone);
+        assert!(!encoded.is_empty());
+        let decoded = p.decode(&encoded);
+        assert_eq!(decoded.len(), frame_size(rate));
+        let energy: i64 = decoded.iter().map(|&s| (s as i64) * (s as i64)).sum();
+        assert!(energy > 0, "decoded tone should have energy");
+    }
+
+    #[test]
+    fn round_trip_tone_48k() {
+        let rate = PcmRate::Rate48000;
+        let mut p = OpusProcessor::new(rate).unwrap();
+        let tone: Vec<i16> = (0..frame_size(rate))
+            .map(|i| {
+                let t = i as f64 / rate.as_hz() as f64;
+                (f64::sin(2.0 * std::f64::consts::PI * 440.0 * t) * 16000.0) as i16
+            })
+            .collect();
+        let encoded = p.encode(&tone);
+        assert!(!encoded.is_empty());
+        let decoded = p.decode(&encoded);
+        assert_eq!(decoded.len(), frame_size(rate));
+        let energy: i64 = decoded.iter().map(|&s| (s as i64) * (s as i64)).sum();
+        assert!(energy > 0, "decoded tone should have energy");
+    }
 }

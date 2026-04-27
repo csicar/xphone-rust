@@ -609,7 +609,7 @@ impl Server {
             local_tag,
         ));
 
-        let call = Call::new_inbound(dialog.clone());
+        let call = Call::new_inbound_with_pcm_rate(dialog.clone(), self.config.pcm_rate);
 
         let local_ip = rtp_address
             .map(|ip| ip.to_string())

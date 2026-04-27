@@ -18,8 +18,9 @@ pub enum DtmfMode {
 /// PCM sample rate for the audio pipeline.
 ///
 /// This controls the sample rate of PCM frames exchanged with the application.
-/// G.711 codecs (PCMU/PCMA) will resample internally when set to 16kHz.
+/// G.711 codecs (PCMU/PCMA) will resample internally when set to higher rates.
 /// G.722 operates natively at 16kHz, so no resampling is needed at that rate.
+/// Opus supports 8/12/16/24/48kHz natively.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PcmRate {
     /// 8000 Hz (default). Standard telephony rate, 160 samples per 20ms frame.
@@ -27,6 +28,10 @@ pub enum PcmRate {
     Rate8000,
     /// 16000 Hz (wideband). 320 samples per 20ms frame.
     Rate16000,
+    /// 24000 Hz (super-wideband). 480 samples per 20ms frame.
+    Rate24000,
+    /// 48000 Hz (fullband). 960 samples per 20ms frame. Native rate for Opus.
+    Rate48000,
 }
 
 impl PcmRate {
@@ -35,6 +40,8 @@ impl PcmRate {
         match self {
             PcmRate::Rate8000 => 8000,
             PcmRate::Rate16000 => 16000,
+            PcmRate::Rate24000 => 24000,
+            PcmRate::Rate48000 => 48000,
         }
     }
 

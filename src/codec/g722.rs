@@ -495,6 +495,23 @@ impl CodecProcessor for G722Processor {
                 samples.iter().step_by(2).copied().collect()
             }
             PcmRate::Rate16000 => samples,
+            PcmRate::Rate24000 => {
+                // Upsample 3:2: for every 2 samples, output 3 (16kHz → 24kHz)
+                samples
+                    .chunks(2)
+                    .flat_map(|chunk| {
+                        if chunk.len() == 2 {
+                            vec![chunk[0], (chunk[0] + chunk[1]) / 2, chunk[1]]
+                        } else {
+                            vec![chunk[0]]
+                        }
+                    })
+                    .collect()
+            }
+            PcmRate::Rate48000 => {
+                // Upsample 3:1: triplicate each sample (16kHz → 48kHz)
+                samples.iter().flat_map(|&s| [s; 3]).collect()
+            }
         }
     }
 
@@ -502,10 +519,29 @@ impl CodecProcessor for G722Processor {
         match self.pcm_rate {
             PcmRate::Rate8000 => {
                 // Upsample 2:1: duplicate each sample (8kHz → 16kHz)
-                let upsampled: Vec<i16> = samples.iter().flat_map(|&s| [s, s]).collect();
+                let upsampled: Vec<i16> = samples.iter().flat_map(|&s| [s; 2]).collect();
                 self.enc.encode(&upsampled)
             }
             PcmRate::Rate16000 => self.enc.encode(samples),
+            PcmRate::Rate24000 => {
+                // Downsample 3:2: for every 3 samples, output 2 (24kHz → 16kHz)
+                let downsampled: Vec<i16> = samples
+                    .chunks(3)
+                    .flat_map(|chunk| {
+                        if chunk.len() >= 2 {
+                            vec![chunk[0], chunk[chunk.len() - 1]]
+                        } else {
+                            vec![chunk[0]]
+                        }
+                    })
+                    .collect();
+                self.enc.encode(&downsampled)
+            }
+            PcmRate::Rate48000 => {
+                // Downsample 3:1: take every third sample (48kHz → 16kHz)
+                let downsampled: Vec<i16> = samples.iter().step_by(3).copied().collect();
+                self.enc.encode(&downsampled)
+            }
         }
     }
 

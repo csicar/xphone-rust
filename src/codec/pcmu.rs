@@ -85,16 +85,25 @@ impl CodecProcessor for PcmuProcessor {
             .collect();
 
         match self.pcm_rate {
+            PcmRate::Rate8000 => decoded,
             PcmRate::Rate16000 => {
                 // Upsample 2:1: duplicate each sample (8kHz → 16kHz)
-                decoded.iter().flat_map(|&s| [s, s]).collect()
+                decoded.iter().flat_map(|&s| [s; 2]).collect()
             }
-            PcmRate::Rate8000 => decoded,
+            PcmRate::Rate24000 => {
+                // Upsample 3:1: triplicate each sample (8kHz → 24kHz)
+                decoded.iter().flat_map(|&s| [s; 3]).collect()
+            }
+            PcmRate::Rate48000 => {
+                // Upsample 6:1: replicate each sample 6 times (8kHz → 48kHz)
+                decoded.iter().flat_map(|&s| [s; 6]).collect()
+            }
         }
     }
 
     fn encode(&mut self, samples: &[i16]) -> Vec<u8> {
         match self.pcm_rate {
+            PcmRate::Rate8000 => samples.iter().map(|&s| encode_mu_law(s)).collect(),
             PcmRate::Rate16000 => {
                 // Downsample 2:1: take every other sample (16kHz → 8kHz)
                 samples
@@ -103,7 +112,22 @@ impl CodecProcessor for PcmuProcessor {
                     .map(|&s| encode_mu_law(s))
                     .collect()
             }
-            PcmRate::Rate8000 => samples.iter().map(|&s| encode_mu_law(s)).collect(),
+            PcmRate::Rate24000 => {
+                // Downsample 3:1: take every third sample (24kHz → 8kHz)
+                samples
+                    .iter()
+                    .step_by(3)
+                    .map(|&s| encode_mu_law(s))
+                    .collect()
+            }
+            PcmRate::Rate48000 => {
+                // Downsample 6:1: take every sixth sample (48kHz → 8kHz)
+                samples
+                    .iter()
+                    .step_by(6)
+                    .map(|&s| encode_mu_law(s))
+                    .collect()
+            }
         }
     }
 
