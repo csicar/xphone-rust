@@ -29,7 +29,7 @@ impl OpusProcessor {
     /// Maximum decode buffer size (handles up to 120ms Opus frames).
     fn max_decode_samples(&self) -> usize {
         // 120ms at the configured PCM rate
-        (self.pcm_rate.as_hz() as usize) * 120 / 1000
+        (self.pcm_rate.as_hz() as usize) / 1000 * 120
     }
 }
 
@@ -49,10 +49,17 @@ impl CodecProcessor for OpusProcessor {
     }
 
     fn encode(&mut self, samples: &[i16]) -> Vec<u8> {
+        let expected = self.pcm_rate.samples_per_frame() as usize;
         match self.enc.encode_vec(samples, 4000) {
             Ok(data) => data,
             Err(e) => {
-                tracing::warn!("opus encode error: {}", e);
+                tracing::warn!(
+                    "opus encode error: {} (got {} samples, expected {} for {:?})",
+                    e,
+                    samples.len(),
+                    expected,
+                    self.pcm_rate
+                );
                 Vec::new()
             }
         }

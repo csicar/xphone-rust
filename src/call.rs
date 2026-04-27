@@ -1836,6 +1836,11 @@ impl Call {
         } else {
             (None, None)
         };
+        tracing::debug!(
+            "start_media_pipeline: inner.codec={:?}, inner.pcm_rate={:?}",
+            inner.codec,
+            inner.pcm_rate
+        );
         let config = MediaConfig {
             codec: inner.codec,
             pcm_rate: inner.pcm_rate,
